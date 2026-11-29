@@ -62,7 +62,7 @@ const BOOKING_FIELDS = {
   _id: "ObjectId",
   equipmentId: { type: "ObjectId", required: true },
   ownerId: { type: "ObjectId", required: true },
-  userId: { type: "ObjectId", required: true },
+  userId: { type: "string", required: true },
   startDate: { type: "date", required: true },
   endDate: { type: "date", required: true },
   quantity: { type: "number", required: true }, // must be a positive integer
