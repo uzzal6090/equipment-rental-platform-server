@@ -96,7 +96,7 @@ export async function createCheckoutIntent(req, res) {
   // Create Stripe Checkout Session
   const clientUrl = process.env.CLIENT_URL || "http://localhost:3000";
   const session = await stripe.checkout.sessions.create({
-    payment_method_types: ["card"],
+    allowed_payment_method_types: ["card"],
     mode: "payment",
     line_items: [
       {
@@ -116,10 +116,10 @@ export async function createCheckoutIntent(req, res) {
       checkoutIntentId: intentId.toString(),
       equipmentId: equipmentId.toString(),
       userId: req.user.id,
-      ownerId: equipment.ownerId,
+      ownerId: equipment.ownerId.toString(),
     },
-    success_url: `${clientUrl}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${clientUrl}/payment/cancel?intent_id=${intentId}`,
+    success_url: `${clientUrl}/bookings/success?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${clientUrl}/equipment`,
     expires_at: Math.floor(expiresAt.getTime() / 1000),
   });
 
@@ -205,6 +205,69 @@ export async function getBookingById(req, res) {
   return success(res, { booking });
 }
 
+export async function getCheckoutStatus(req, res) {
+  const db = getDB();
+  const sessionId = req.params.sessionId;
+
+  if (!sessionId || typeof sessionId !== "string") {
+    return error(res, "Missing session ID", 400, "MISSING_SESSION_ID");
+  }
+
+  let session;
+  try {
+    session = await stripe.checkout.sessions.retrieve(sessionId);
+  } catch (err) {
+    return error(res, "Invalid or unknown checkout session", 400, "INVALID_SESSION");
+  }
+
+  const paymentStatus = session?.payment_status;
+
+  if (paymentStatus !== "paid") {
+    return success(res, { status: paymentStatus || "unpaid", booking: null, bookingCreated: false });
+  }
+
+  // Verify ownership via checkout intent
+  const intent = await db.collection(COLLECTIONS.CHECKOUT_INTENTS).findOne({ stripeSessionId: sessionId });
+  if (!intent) {
+    return error(res, "Checkout intent not found", 404, "INTENT_NOT_FOUND");
+  }
+  if (intent.userId !== req.user.id) {
+    return error(res, "Forbidden", 403, "FORBIDDEN");
+  }
+
+  const booking = await db.collection(COLLECTIONS.BOOKINGS).findOne({ stripeSessionId: sessionId });
+
+  if (!booking) {
+    return success(res, { status: "paid", booking: null, bookingCreated: false });
+  }
+
+  // Ownership check on booking
+  if (booking.userId !== req.user.id) {
+    return error(res, "Forbidden", 403, "FORBIDDEN");
+  }
+
+  return success(res, {
+    status: "paid",
+    booking: {
+      id: booking._id.toString(),
+      totalPrice: booking.totalPrice,
+      startDate: booking.startDate,
+      endDate: booking.endDate,
+      quantity: booking.quantity,
+      bookingStatus: booking.bookingStatus,
+      paymentStatus: booking.paymentStatus,
+      bookingDate: booking.createdAt,
+      createdAt: booking.createdAt,
+      equipmentId: booking.equipmentId?.toString?.() ?? booking.equipmentId,
+      userId: booking.userId,
+      ownerId: booking.ownerId?.toString?.() ?? booking.ownerId,
+      stripeSessionId: booking.stripeSessionId,
+      stripePaymentIntentId: booking.stripePaymentIntentId ?? null,
+      checkoutIntent: booking.checkoutIntentId?.toString?.() ?? null,
+    },
+    bookingCreated: true,
+  });
+}
 // PATCH /api/bookings/:id/status
 export async function updateBookingStatus(req, res) {
   const db = getDB();
