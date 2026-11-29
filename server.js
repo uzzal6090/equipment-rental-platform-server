@@ -7,19 +7,23 @@ import { ensureDatabase } from "./src/config/indexes.js";
 import { createAuth } from "./src/config/auth.js";
 import { errorHandler } from "./src/middleware/errorHandler.js";
 
-// Route modules
+import { adminRouter } from "./src/routes/admin.js";
+import { adminRentalsRouter } from "./src/routes/adminRentals.js";
+import { ownerRentalsRouter } from "./src/routes/ownerRentals.js";
 import equipmentRoutes from "./src/modules/equipment/equipment.routes.js";
+import { equipmentImageRouter } from "./src/routes/equipmentImage.js";
 import usersRoutes from "./src/modules/users/users.routes.js";
 import favoritesRoutes from "./src/modules/favorites/favorites.routes.js";
 import reviewsRoutes from "./src/modules/reviews/reviews.routes.js";
 import bookingsRoutes from "./src/modules/bookings/bookings.routes.js";
 import paymentsRoutes from "./src/modules/payments/payments.routes.js";
-import analyticsRoutes from "./src/modules/analytics/analytics.routes.js";
 import { handleStripeWebhook } from "./src/modules/payments/payments.controller.js";
+import analyticsRoutes from "./src/modules/analytics/analytics.routes.js";
+import { rentalsRouter } from "./src/routes/rentals.js";
 
-// Cron jobs
-import { startBookingStatusUpdater } from "./src/jobs/bookingStatusUpdater.js";
-import { startEmailProcessor } from "./src/jobs/emailProcessor.js";
+import { timingSafeEqual } from "node:crypto";
+import { runBookingStatusUpdate, startBookingStatusUpdater } from "./src/jobs/bookingStatusUpdater.js";
+import { processPendingEmails, startEmailProcessor } from "./src/jobs/emailProcessor.js";
 
 const app = express();
 
@@ -64,7 +68,7 @@ async function startServer() {
       );
     }
 
-    app.use(express.json());
+    app.use(express.json({ limit: "8mb" }));
 
     // Health check
     app.get("/", (req, res) => {
@@ -76,14 +80,62 @@ async function startServer() {
 
     // API routes
     app.use("/api/equipment", equipmentRoutes);
+    app.use("/api/equipment/image", equipmentImageRouter);
     app.use("/api", usersRoutes);
     app.use("/api/favorites", favoritesRoutes);
-    app.use("/api/reviews", reviewsRoutes);
+    app.use("/api/rentals", rentalsRouter);
     app.use("/api/bookings", bookingsRoutes);
     app.use("/api/payments", paymentsRoutes);
     app.use("/api/analytics", analyticsRoutes);
+app.use("/api/admin", adminRouter);
+app.use("/api/admin/rentals", adminRentalsRouter);
+app.use("/api/owner/rentals", ownerRentalsRouter);
 
-    // 404 handler
+    // Protected cron endpoints (for Vercel Cron / external schedulers)
+function verifyCronSecret(req) {
+  const expected = process.env.CRON_SECRET;
+  if (!expected) return false;
+  const header = req.headers.authorization || "";
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (!match) return false;
+  const provided = match[1];
+  const a = Buffer.from(provided);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  try {
+    return timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+app.post("/api/cron/booking-status", async (req, res) => {
+  if (!verifyCronSecret(req)) {
+    return res.status(401).json({ success: false, error: { message: "Unauthorized", code: "UNAUTHORIZED" } });
+  }
+  try {
+    const result = await runBookingStatusUpdate();
+    return res.status(200).json({ success: true, data: result });
+  } catch (err) {
+    console.error("Cron booking-status error:", err.message);
+    return res.status(500).json({ success: false, error: { message: "Internal server error", code: "INTERNAL_ERROR" } });
+  }
+});
+
+app.post("/api/cron/email-processor", async (req, res) => {
+  if (!verifyCronSecret(req)) {
+    return res.status(401).json({ success: false, error: { message: "Unauthorized", code: "UNAUTHORIZED" } });
+  }
+  try {
+    const result = await processPendingEmails();
+    return res.status(200).json({ success: true, data: result });
+  } catch (err) {
+    console.error("Cron email-processor error:", err.message);
+    return res.status(500).json({ success: false, error: { message: "Internal server error", code: "INTERNAL_ERROR" } });
+  }
+});
+
+// 404 handler
     app.use((req, res) => {
       res.status(404).json({
         success: false,
@@ -98,9 +150,11 @@ async function startServer() {
       console.log(`Server running on port ${PORT}`);
     });
 
-    // Start cron jobs after server is up
-    startBookingStatusUpdater();
-    startEmailProcessor();
+    // Start cron jobs after server is up (disabled during tests via CRON_DISABLED=true)
+    if (process.env.CRON_DISABLED !== "true") {
+      startBookingStatusUpdater();
+      startEmailProcessor();
+    }
 
     const gracefulShutdown = async (signal) => {
       if (isShuttingDown) return;
