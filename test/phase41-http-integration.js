@@ -11,11 +11,11 @@ dotenvConfig({ path: ".env.test", override: true });
 const dnsServers = process.env.DNS_SERVERS;
 if (dnsServers) dns.setServers(dnsServers.split(",").map(s=>s.trim()).filter(Boolean));
 const MONGODB_URI = process.env.MONGODB_URI;
-const DB_NAME = process.env.DB_NAME || "equipment_rental_test_db";
+const DB_NAME = "equipment_rental_phase3a_test_db";
 const BETTER_AUTH_URL = process.env.BETTER_AUTH_URL;
 const PORT = Number(process.env.PORT || 5011);
 const BASE_URL = `http://localhost:${PORT}`;
-if (DB_NAME !== "equipment_rental_test_db") { console.error("Unsafe DB"); process.exit(1); }
+if (DB_NAME !== "equipment_rental_phase3a_test_db") { console.error("Unsafe DB"); process.exit(1); }
 
 const results=[]; let passed=0, failed=0;
 function test(name, fn){ return async()=>{ try{ await fn(); results.push({name,status:"PASS"}); passed++; console.log(`PASS: ${name}`);}catch(e){ results.push({name,status:"FAIL",error:e.message}); failed++; console.log(`FAIL: ${name} - ${e.message}`);} }; }
@@ -62,7 +62,7 @@ async function connectTestDb(){
   if (name !== "equipment_rental_test_db") throw new Error(`Unsafe db ${name}`);
 }
 async function clearDb(){
-  for (const c of ["profiles","equipment","checkoutIntents","bookings","payments","webhookEvents","favorites","jwks"]) {
+  for (const c of ["profiles","equipment","checkoutIntents","bookings","payments","webhookEvents","favorites","jwks","emailOutbox"]) {
     await db.collection(c).deleteMany({});
   }
 }
@@ -95,7 +95,7 @@ async function seedEquipment(overrides={}){
 let serverProc;
 async function startServer(){
   return new Promise((resolve,reject)=>{
-    const proc=spawn("node",["server.js"],{cwd:process.cwd(),env:{...process.env,PORT:String(PORT),NODE_ENV:"test",DB_NAME,STRIPE_API_HOST:"127.0.0.1",STRIPE_API_PORT:"12111",STRIPE_API_PROTOCOL:"http",STRIPE_SECRET_KEY:process.env.STRIPE_SECRET_KEY||"sk_test_mock",STRIPE_WEBHOOK_SECRET:"whsec_test_phase41"},stdio:["ignore","pipe","pipe"]});
+    const proc=spawn("node",["server.js"],{cwd:process.cwd(),env:{...process.env,PORT:String(PORT),NODE_ENV:"test",DB_NAME:"equipment_rental_phase3a_test_db",CRON_DISABLED:"true",STRIPE_API_HOST:"127.0.0.1",STRIPE_API_PORT:"12111",STRIPE_API_PROTOCOL:"http",STRIPE_SECRET_KEY:process.env.STRIPE_SECRET_KEY||"sk_test_mock",STRIPE_WEBHOOK_SECRET:"whsec_test_phase41"},stdio:["ignore","pipe","pipe"]});
     let out=""; proc.stdout.on("data",d=>{out+=d.toString(); if(out.includes("Server running on port")) resolve(proc);});
     proc.stderr.on("data",d=>{out+=d.toString();});
     proc.on("error",reject);
@@ -291,12 +291,87 @@ async function main(){
   await clearDb();
   serverProc=await startServer();
   await waitServer();
+  let testError;
   try {
     for (const t of tests) await t();
+  } catch (e) {
+    testError = e;
+    throw e;
   } finally {
-    if (serverProc) serverProc.kill();
-    await closeAppDB().catch(()=>{});
+    let shutdownError = null;
+    let childStillAlive = false;
+
+    if (serverProc) {
+      try {
+        if (serverProc.exitCode === null) {
+          // Register exit/error listeners BEFORE sending SIGTERM to avoid race condition
+          await new Promise((resolve) => {
+            const timeout = setTimeout(() => {
+              resolve(new Error("Server process did not exit after SIGTERM within 5000ms"));
+            }, 5000);
+            serverProc.once("exit", () => {
+              clearTimeout(timeout);
+              resolve();
+            });
+            serverProc.once("error", () => {
+              clearTimeout(timeout);
+              resolve();
+            });
+
+            serverProc.kill("SIGTERM");
+          });
+
+          if (serverProc.exitCode === null) {
+            try {
+              serverProc.kill("SIGKILL");
+            } catch (e) {
+              // Process may have exited between check and kill
+            }
+            await new Promise((resolve) => {
+              const timeout = setTimeout(() => resolve(), 2000);
+              serverProc.once("exit", () => {
+                clearTimeout(timeout);
+                resolve();
+              });
+              serverProc.once("error", () => {
+                clearTimeout(timeout);
+                resolve();
+              });
+            });
+          }
+        }
+
+        childStillAlive = serverProc.exitCode === null;
+        if (childStillAlive) {
+          shutdownError = new Error("Server process did not terminate after SIGTERM and SIGKILL");
+        }
+      } catch (e) {
+        shutdownError = e;
+      }
+    }
+
+    const cleanupErrors = [];
+    if (!childStillAlive) {
+      try {
+        await clearDb();
+      } catch (e) {
+        cleanupErrors.push(e);
+      }
+      try {
+        await closeAppDB();
+      } catch (e) {
+        cleanupErrors.push(e);
+      }
+    } else {
+      cleanupErrors.push(new Error("Server process still running; database cleanup skipped"));
+    }
+
     await stopStripeMock();
+
+    const errors = [testError, shutdownError, ...cleanupErrors].filter(Boolean);
+    if (errors.length > 0) {
+      throw errors.length === 1 ? errors[0] : new AggregateError(errors, "Test and cleanup errors");
+    }
   }
   console.log(`\nTOTAL:${results.length} PASS:${passed} FAIL:${failed}`);
   for (const r of results.filter(r=>r.status==="FAIL")) console.log(`- ${r.name}: ${r.error}`);

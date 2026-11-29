@@ -24,7 +24,11 @@ if (dnsServers) {
 }
 
 const MONGODB_URI = process.env.MONGODB_URI;
-const DB_NAME = process.env.DB_NAME || "equipment_rental_test_db";
+const DB_NAME = "equipment_rental_phase3a_test_db";
+if (DB_NAME !== "equipment_rental_phase3a_test_db") {
+  console.error(`Unsafe DB: expected equipment_rental_phase3a_test_db, got ${DB_NAME}`);
+  process.exit(1);
+}
 const JWT_SECRET = process.env.JWT_SECRET;
 const BETTER_AUTH_URL = process.env.BETTER_AUTH_URL;
 const PORT = process.env.PORT || 5001;
@@ -95,6 +99,12 @@ async function insertFixtures() {
   await db.collection("profiles").deleteMany({});
   await db.collection("equipment").deleteMany({});
   await db.collection("jwks").deleteMany({});
+  await db.collection("bookings").deleteMany({});
+  await db.collection("checkoutIntents").deleteMany({});
+  await db.collection("payments").deleteMany({});
+  await db.collection("emailOutbox").deleteMany({});
+  await db.collection("favorites").deleteMany({});
+  await db.collection("webhookEvents").deleteMany({});
 
   // Insert test profiles with different roles
   const ownerProfile = {
@@ -339,6 +349,12 @@ async function cleanupFixtures() {
   await db.collection("jwks").deleteMany({});
   await db.collection("profiles").deleteMany({});
   await db.collection("_transaction_verification").deleteMany({});
+  await db.collection("bookings").deleteMany({});
+  await db.collection("checkoutIntents").deleteMany({});
+  await db.collection("payments").deleteMany({});
+  await db.collection("emailOutbox").deleteMany({});
+  await db.collection("favorites").deleteMany({});
+  await db.collection("webhookEvents").deleteMany({});
   console.log("Cleaned up test fixtures");
 }
 
@@ -2666,7 +2682,7 @@ async function startServer() {
   return new Promise((resolve, reject) => {
     const proc = spawn("node", ["server.js"], {
       cwd: "D:/Projects/equipment-rental-platform/server",
-      env: { ...process.env, PORT: PORT.toString(), NODE_ENV: "test" },
+      env: { ...process.env, PORT: PORT.toString(), NODE_ENV: "test", DB_NAME: "equipment_rental_phase3a_test_db", CRON_DISABLED: "true" },
       stdio: ["ignore", "pipe", "pipe"],
     });
 
@@ -2727,6 +2743,7 @@ async function main() {
   await createAuthFixtures();
 
   let serverProc;
+  let testError;
   try {
     serverProc = await startServer();
     await waitForServer();
@@ -2736,12 +2753,82 @@ async function main() {
     for (const t of runTests) {
       await t();
     }
+  } catch (e) {
+    testError = e;
+    throw e;
   } finally {
+    let shutdownError = null;
+    let childStillAlive = false;
+
     if (serverProc) {
-      serverProc.kill();
+      try {
+        if (serverProc.exitCode === null) {
+          // Register exit/error listeners BEFORE sending SIGTERM to avoid race condition
+          await new Promise((resolve) => {
+            const timeout = setTimeout(() => {
+              resolve(new Error("Server process did not exit after SIGTERM within 5000ms"));
+            }, 5000);
+            serverProc.once("exit", () => {
+              clearTimeout(timeout);
+              resolve();
+            });
+            serverProc.once("error", () => {
+              clearTimeout(timeout);
+              resolve();
+            });
+
+            serverProc.kill("SIGTERM");
+          });
+
+          if (serverProc.exitCode === null) {
+            try {
+              serverProc.kill("SIGKILL");
+            } catch (e) {
+              // Process may have exited between check and kill
+            }
+            await new Promise((resolve) => {
+              const timeout = setTimeout(() => resolve(), 2000);
+              serverProc.once("exit", () => {
+                clearTimeout(timeout);
+                resolve();
+              });
+              serverProc.once("error", () => {
+                clearTimeout(timeout);
+                resolve();
+              });
+            });
+          }
+        }
+
+        childStillAlive = serverProc.exitCode === null;
+        if (childStillAlive) {
+          shutdownError = new Error("Server process did not terminate after SIGTERM and SIGKILL");
+        }
+      } catch (e) {
+        shutdownError = e;
+      }
     }
-    await cleanupFixtures();
-    await closeAppDB().catch(() => {});
+
+    const cleanupErrors = [];
+    if (!childStillAlive) {
+      try {
+        await cleanupFixtures();
+      } catch (e) {
+        cleanupErrors.push(e);
+      }
+      try {
+        await closeAppDB();
+      } catch (e) {
+        cleanupErrors.push(e);
+      }
+    } else {
+      cleanupErrors.push(new Error("Server process still running; database cleanup skipped"));
+    }
+
+    const errors = [testError, shutdownError, ...cleanupErrors].filter(Boolean);
+    if (errors.length > 0) {
+      throw errors.length === 1 ? errors[0] : new AggregateError(errors, "Test and cleanup errors");
+    }
     if (mongoClient) {
       await mongoClient.close();
     }
