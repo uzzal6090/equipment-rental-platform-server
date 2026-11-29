@@ -22,7 +22,15 @@ export async function getFavorites(req, res) {
     { $sort: { createdAt: -1 } },
   ]).toArray();
 
-  return success(res, { favorites });
+  return success(res, {
+    favorites: favorites.map((item) => ({
+      id: item._id.toString(),
+      userId: item.userId,
+      equipmentId: item.equipmentId?.toString?.() ?? item.equipmentId,
+      createdAt: item.createdAt,
+      equipment: item.equipment,
+    })),
+  });
 }
 
 // GET /api/favorites/check/:equipmentId
