@@ -1,6 +1,5 @@
 import { getDB } from "../../config/db.js";
 import { COLLECTIONS } from "../../config/indexes.js";
-import { ObjectId } from "mongodb";
 
 async function listCustomerRentals(userId, query = {}) {
   const db = getDB();
@@ -9,13 +8,11 @@ async function listCustomerRentals(userId, query = {}) {
   const limit = Math.min(Math.max(1, parseInt(query.limit, 10) || 10), 50);
   const skip = (page - 1) * limit;
 
-  const userObjectId = new ObjectId(userId);
-
   const [items, total] = await Promise.all([
     db
       .collection(COLLECTIONS.BOOKINGS)
       .aggregate([
-        { $match: { userId: userObjectId } },
+        { $match: { userId } },
         { $sort: { bookingDate: -1 } },
         { $skip: skip },
         { $limit: limit },
@@ -62,7 +59,7 @@ async function listCustomerRentals(userId, query = {}) {
         },
       ])
       .toArray(),
-    db.collection(COLLECTIONS.BOOKINGS).countDocuments({ userId: userObjectId }),
+    db.collection(COLLECTIONS.BOOKINGS).countDocuments({ userId }),
   ]);
 
   const totalPages = Math.ceil(total / limit);

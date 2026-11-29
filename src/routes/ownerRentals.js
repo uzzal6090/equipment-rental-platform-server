@@ -12,8 +12,9 @@ router.use(verifyToken, verifyOwner);
 // GET /api/owner/rentals - List rentals for equipment owned by the authenticated owner
 router.get("/", async (req, res) => {
   try {
-    const ownerId = req.profile.profileId.toString();
-    const result = await listOwnerRentals(ownerId, req.query);
+    const ownerId = req.profile.profileId;
+    const ownerIdStr = req.profile.betterAuthUserId;
+    const result = await listOwnerRentals(ownerId, ownerIdStr, req.query);
     return success(res, result);
   } catch (err) {
     if (err.statusCode) {

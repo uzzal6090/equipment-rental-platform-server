@@ -1,21 +1,20 @@
 import { getDB } from "../../config/db.js";
 import { COLLECTIONS } from "../../config/indexes.js";
-import { ObjectId } from "mongodb";
 
-async function listOwnerRentals(ownerId, query = {}) {
+async function listOwnerRentals(ownerId, ownerIdStr, query = {}) {
   const db = getDB();
 
   const page = Math.max(1, parseInt(query.page, 10) || 1);
-  const limit = Math.min(Math.max(1, parseInt(query.limit, 10) || 10), 50);
+  const limit = Math.min(Math.max(1, parseInt(query.limit, 10) || 1), 50);
   const skip = (page - 1) * limit;
 
-  const ownerObjectId = new ObjectId(ownerId);
+  const ownerIdMatch = { $or: [{ ownerId }, { ownerId: ownerIdStr }] };
 
   const [items, total] = await Promise.all([
     db
       .collection(COLLECTIONS.BOOKINGS)
       .aggregate([
-        { $match: { ownerId: ownerObjectId } },
+        { $match: ownerIdMatch },
         { $sort: { bookingDate: -1 } },
         { $skip: skip },
         { $limit: limit },
@@ -31,8 +30,19 @@ async function listOwnerRentals(ownerId, query = {}) {
         {
           $lookup: {
             from: COLLECTIONS.PROFILES,
-            localField: "userId",
-            foreignField: "_id",
+            let: { userId: "$userId" },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $or: [
+                      { $eq: ["$_id", "$$userId"] },
+                      { $eq: ["$betterAuthUserId", "$$userId"] },
+                    ],
+                  },
+                },
+              },
+            ],
             as: "customer",
           },
         },
@@ -78,7 +88,7 @@ async function listOwnerRentals(ownerId, query = {}) {
         },
       ])
       .toArray(),
-    db.collection(COLLECTIONS.BOOKINGS).countDocuments({ ownerId: ownerObjectId }),
+    db.collection(COLLECTIONS.BOOKINGS).countDocuments(ownerIdMatch),
   ]);
 
   const totalPages = Math.ceil(total / limit);

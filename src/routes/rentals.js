@@ -12,7 +12,7 @@ router.use(verifyToken, verifyRenter);
 // GET /api/rentals - List customer's own rentals
 router.get("/", async (req, res) => {
   try {
-    const userId = req.profile.profileId.toString();
+    const userId = req.profile.betterAuthUserId;
     const result = await listCustomerRentals(userId, req.query);
     return success(res, result);
   } catch (err) {
