@@ -86,11 +86,27 @@ export async function getOwnerAnalytics(req, res) {
 
   const totalEarnings = earningsResult[0]?.total || 0;
 
+  const formattedMonthlyEarnings = monthlyEarnings
+    .map((item) => {
+      const year = item._id?.year;
+      const month = item._id?.month;
+      const monthString =
+        year && month
+          ? `${year}-${String(month).padStart(2, "0")}`
+          : null;
+      return {
+        month: monthString,
+        earnings: item.revenue ?? 0,
+      };
+    })
+    .filter((item) => item.month !== null)
+    .sort((a, b) => a.month.localeCompare(b.month));
+
   return success(res, {
     totalEquipment,
     totalRentals,
     completedRentals,
     totalEarnings,
-    monthlyEarnings,
+    monthlyEarnings: formattedMonthlyEarnings,
   });
 }
