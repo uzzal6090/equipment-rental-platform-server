@@ -602,4 +602,5 @@ export {
   getOwnerEquipment,
   updateEquipment,
   deleteEquipment,
+  validateEquipmentInput,
 };
