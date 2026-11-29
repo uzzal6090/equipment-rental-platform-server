@@ -95,7 +95,7 @@ async function listAllEquipment(query) {
       try {
         const ownerProfile = await db
           .collection(COLLECTIONS.PROFILES)
-          .findOne({ _id: item.ownerId });
+          .findOne({ betterAuthUserId: item.ownerId });
         if (ownerProfile) {
           ownerInfo = {
             id: ownerProfile._id.toString(),
@@ -431,7 +431,7 @@ async function formatEquipmentResponse(equipment) {
   try {
     const ownerProfile = await db
       .collection(COLLECTIONS.PROFILES)
-      .findOne({ _id: equipment.ownerId });
+      .findOne({ betterAuthUserId: equipment.ownerId });
     if (ownerProfile) {
       ownerInfo = {
         id: ownerProfile._id.toString(),
