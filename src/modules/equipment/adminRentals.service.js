@@ -28,8 +28,19 @@ async function listAdminRentals(query = {}) {
         {
           $lookup: {
             from: COLLECTIONS.PROFILES,
-            localField: "userId",
-            foreignField: "_id",
+            let: { userId: "$userId" },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $or: [
+                      { $eq: ["$_id", "$$userId"] },
+                      { $eq: ["$betterAuthUserId", "$$userId"] },
+                    ],
+                  },
+                },
+              },
+            ],
             as: "customer",
           },
         },
@@ -37,8 +48,19 @@ async function listAdminRentals(query = {}) {
         {
           $lookup: {
             from: COLLECTIONS.PROFILES,
-            localField: "ownerId",
-            foreignField: "_id",
+            let: { ownerId: "$ownerId" },
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $or: [
+                      { $eq: ["$_id", "$$ownerId"] },
+                      { $eq: ["$betterAuthUserId", "$$ownerId"] },
+                    ],
+                  },
+                },
+              },
+            ],
             as: "owner",
           },
         },
