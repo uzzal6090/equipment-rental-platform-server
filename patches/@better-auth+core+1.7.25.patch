@@ -1,0 +1,26 @@
+diff --git a/node_modules/@better-auth/core/dist/db/adapter/factory.mjs b/node_modules/@better-auth/core/dist/db/adapter/factory.mjs
+index e253419..21cb952 100644
+--- a/node_modules/@better-auth/core/dist/db/adapter/factory.mjs
++++ b/node_modules/@better-auth/core/dist/db/adapter/factory.mjs
+@@ -158,9 +158,19 @@ const createAdapterFactory = ({ adapter: customAdapter, config: cfg }) => (optio
+ 				const field = tableSchema[key];
+ 				if (field) {
+ 					const originalKey = field.fieldName || key;
+-					let newValue = data[Object.entries(newMappedKeys).find(([_, v]) => v === originalKey)?.[0] || originalKey];
+-					if (field.transform?.output) newValue = await field.transform.output(newValue);
+ 					const newFieldName = newMappedKeys[key] || key;
++					// Skip _id key that maps to id for models with a logical id field
++					// The logical id field (id, accountId, sessionId) handles the output id
++					const logicalIdField = modelKey === "user" ? "id" : modelKey === "account" ? "accountId" : modelKey === "session" ? "sessionId" : null;
++					if (logicalIdField && newFieldName === "id" && originalKey === "_id") continue;
++					// Preserve existing logical user id when both _id and id are present
++					// Handles both the logical id field and the _id key that maps to id in output
++					const isUserLogicalId = modelKey === "user" &&
++						newFieldName === "id" &&
++						data["id"] !== void 0 &&
++						data["id"] !== null;
++					let newValue = isUserLogicalId ? data["id"] : data[Object.entries(newMappedKeys).find(([_, v]) => v === originalKey)?.[0] || originalKey];
++					if (field.transform?.output) newValue = await field.transform.output(newValue);
+ 					if (originalKey === "id" || field.references?.field === "id") {
+ 						if (typeof newValue !== "undefined" && newValue !== null) newValue = String(newValue);
+ 					} else if (config.supportsJSON === false && typeof newValue === "string" && field.type === "json") newValue = safeJSONParse(newValue);

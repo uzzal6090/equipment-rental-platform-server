@@ -1,0 +1,70 @@
+diff --git a/node_modules/@better-auth/mongo-adapter/dist/index.mjs b/node_modules/@better-auth/mongo-adapter/dist/index.mjs
+index e100e74..7d96347 100644
+--- a/node_modules/@better-auth/mongo-adapter/dist/index.mjs
++++ b/node_modules/@better-auth/mongo-adapter/dist/index.mjs
+@@ -314,7 +314,21 @@ const mongodbAdapter = (db, config) => {
+ 		}
+ 		function serializeID({ field, value, model }) {
+ 			if (customIdGen) return value;
+-			if (field === "id" || field === "_id" || schema[model].fields[field]?.references?.field === "id") {
++			const fieldAttributes = schema[model]?.fields[field];
++			const isPhysicalId = field === "id" || field === "_id";
++			const referencesId = fieldAttributes?.references?.field === "id";
++			let coerceToObjectId = false;
++			if (isPhysicalId) {
++				coerceToObjectId = true;
++			} else if (referencesId) {
++				// String-valued references to Better Auth `id` fields must remain
++				// Strings (for example account.userId references the String-valued
++				// user.id). Only coerce a reference to ObjectId when ids are not
++				// generated as plain strings (e.g. "serial" or "uuid" id generation).
++				const generateId = options.advanced?.database?.generateId;
++				coerceToObjectId = generateId === "serial" || generateId === "uuid";
++			}
++			if (coerceToObjectId) {
+ 				if (value === null || value === void 0) return value;
+ 				if (typeof value !== "string") {
+ 					if (isIdInstance(value)) return value;
+@@ -476,9 +490,17 @@ const mongodbAdapter = (db, config) => {
+ 						field: joinConfig.on.to,
+ 						model: joinConfig.modelKey ?? joinedModel
+ 					});
+-					const localFieldName = localField === "id" ? "_id" : localField;
+-					const foreignFieldName = foreignField === "id" ? "_id" : foreignField;
+-					const isUnique = (schema[joinConfig.modelKey ?? joinedModel]?.fields[joinConfig.on.to])?.unique === true;
++					const foreignFieldAttrs = getFieldAttributes({
++						model: joinConfig.modelKey ?? joinedModel,
++						field: joinConfig.on.to
++					});
++					const isUserIdJoin = modelKey === "user" &&
++						joinConfig.on.from === "id" &&
++						foreignFieldAttrs?.references?.model === "user" &&
++						foreignFieldAttrs?.references?.field === "id";
++					const localFieldName = isUserIdJoin ? "id" : (localField === "id" ? "_id" : localField);
++					const foreignFieldName = isUserIdJoin ? foreignField : (foreignField === "id" ? "_id" : foreignField);
++					const isUnique = foreignFieldAttrs?.unique === true;
+ 					const shouldLimit = !isUnique && joinConfig.limit !== void 0;
+ 					const limit = joinConfig.limit ?? options.advanced?.database?.defaultFindManyLimit ?? 100;
+ 					if (shouldLimit && limit > 0) {
+@@ -531,12 +553,17 @@ const mongodbAdapter = (db, config) => {
+ 						field: joinConfig.on.to,
+ 						model: joinConfig.modelKey ?? joinedModel
+ 					});
+-					const localFieldName = localField === "id" ? "_id" : localField;
+-					const foreignFieldName = foreignField === "id" ? "_id" : foreignField;
+-					const isUnique = getFieldAttributes({
++					const foreignFieldAttrs = getFieldAttributes({
+ 						model: joinConfig.modelKey ?? joinedModel,
+ 						field: joinConfig.on.to
+-					})?.unique === true;
++					});
++					const isUserIdJoin = modelKey === "user" &&
++						joinConfig.on.from === "id" &&
++						foreignFieldAttrs?.references?.model === "user" &&
++						foreignFieldAttrs?.references?.field === "id";
++					const localFieldName = isUserIdJoin ? "id" : (localField === "id" ? "_id" : localField);
++					const foreignFieldName = isUserIdJoin ? foreignField : (foreignField === "id" ? "_id" : foreignField);
++					const isUnique = foreignFieldAttrs?.unique === true;
+ 					const shouldLimit = joinConfig.relation !== "one-to-one" && joinConfig.limit !== void 0;
+ 					const limit = joinConfig.limit ?? options.advanced?.database?.defaultFindManyLimit ?? 100;
+ 					if (shouldLimit && limit > 0) {
